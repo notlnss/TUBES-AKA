@@ -15,6 +15,23 @@ st.set_page_config(
 )
 
 # ==========================================
+# KONFIGURASI DEFAULT BENCHMARK
+# ==========================================
+MIN_STASIUN = 2
+MAX_STASIUN = 100_000
+DEFAULT_ULANG = 5   # Pengulangan dalam 1 timer agar waktu terbaca akurat (ms)
+DEFAULT_RUNS = 3    # Percobaan ulang untuk diambil nilai mediannya (stabilitas CPU)
+
+LANGKAH_STASIUN = {"A": 2, "B": 3, "C": 4, "D": 6, "E": 9, "F": 12, "G": 24}
+
+# Variasi interval sensor cuaca (detik) agar kedalaman rekursi Euclidean lebih panjang
+POOL_VARIATIF = [
+    420, 660, 780, 1020, 1140, 1380, 1620, 1860,
+    2220, 2580, 3180, 4140, 5340, 6780, 10980, 17760,
+]
+
+
+# ==========================================
 # 1. ALGORITMA EUCLIDEAN (ITERATIF & REKURSIF)
 # ==========================================
 def gcd_iteratif(a: int, b: int) -> int:
@@ -48,16 +65,6 @@ def fpb_banyak_rekursif(arr: list[int]) -> int:
 # ==========================================
 # 2. BACA DATASET DARI REPO GITHUB & CACHE
 # ==========================================
-MAX_STASIUN = 100_000
-LANGKAH_STASIUN = {"A": 2, "B": 3, "C": 4, "D": 6, "E": 9, "F": 12, "G": 24}
-
-# Variasi interval sensor cuaca (detik) agar kedalaman rekursi Euclidean lebih panjang
-POOL_VARIATIF = [
-    420, 660, 780, 1020, 1140, 1380, 1620, 1860,
-    2220, 2580, 3180, 4140, 5340, 6780, 10980, 17760,
-]
-
-
 @st.cache_data(show_spinner="Memuat dataset cuaca dari repository...")
 def load_stasiun_dari_csv() -> tuple[pd.DataFrame, str]:
     """Membaca weather_timestamps.csv atau weatherHistory.csv yang disimpan di repo GitHub."""
@@ -81,7 +88,6 @@ def load_stasiun_dari_csv() -> tuple[pd.DataFrame, str]:
         status = f"Dataset lokal `{file_ditemukan}` berhasil dimuat ({len(df):,} baris waktu unik)."
         return pd.DataFrame(baris), status
 
-    # Fallback otomatis jika file CSV belum di-upload ke repository
     fallback = pd.DataFrame([
         {
             "Stasiun": f"Stasiun {nama}",
@@ -117,13 +123,13 @@ def buat_titik_uji(n: int, jumlah_titik: int) -> list[int]:
     return sorted(set(titik))
 
 
-def ukur_waktu(func, data: list[int], ulang: int, runs: int) -> tuple[int, float]:
-    """Mengukur waktu eksekusi (ms) menggunakan median dari beberapa kali percobaan."""
+def ukur_waktu(func, data: list[int]) -> tuple[int, float]:
+    """Mengukur waktu eksekusi (ms) dengan pengaturan default (ulang=5, median 3 run)."""
     hasil_waktu = []
     fpb_val = 0
-    for _ in range(runs):
+    for _ in range(DEFAULT_RUNS):
         t0 = time.perf_counter()
-        for _ in range(ulang):
+        for _ in range(DEFAULT_ULANG):
             fpb_val = func(data)
         t1 = time.perf_counter()
         hasil_waktu.append((t1 - t0) * 1000.0)
@@ -147,7 +153,6 @@ st.markdown(
     "yang mencatat data pada frekuensi berbeda *(BMKG / Kaggle Weather Dataset)*."
 )
 
-# Muat data saat aplikasi dibuka
 STASIUN_DASAR, status_csv = load_stasiun_dari_csv()
 st.caption(f"📁 Sumber data: {status_csv}")
 
@@ -172,30 +177,19 @@ with st.sidebar:
         max_value=40,
         value=15,
         help=(
-            "Jumlah titik yang diplot dari data ke-1 sampai ke-n. "
+            "Jumlah titik sampel yang diplot dari data ke-1 sampai ke-n. "
             "Jika n lebih kecil dari nilai ini, semua data 1..n diukur satu per satu."
         ),
     )
 
-    ulang = st.slider(
-        "Pengulangan per pengukuran (`ulang`)",
-        min_value=1,
-        max_value=50,
-        value=5,
-        help="Berapa kali fungsi dijalankan dalam satu kali timer. Untuk n besar (>30.000), gunakan 1–5 agar cepat.",
-    )
-
-    jumlah_run = st.slider(
-        "Percobaan median (`runs`)",
-        min_value=1,
-        max_value=7,
-        value=3,
-        help="Mengambil median dari beberapa kali eksekusi untuk menghindari fluktuasi CPU.",
-    )
-
     st.divider()
     st.info(
-        f"Data siap pakai di memori: **{MAX_STASIUN:,} stasiun**\n\n"
+        f"**Batas Input Data:**\n"
+        f"- Minimal: **{MIN_STASIUN:,}** stasiun\n"
+        f"- Maksimal: **{MAX_STASIUN:,}** stasiun\n\n"
+        f"**Parameter Pengukuran (Default):**\n"
+        f"- Pengulangan per timer: **{DEFAULT_ULANG}x**\n"
+        f"- Stabilisasi median: **{DEFAULT_RUNS}x percobaan**\n\n"
         "**Kompleksitas Waktu:**\n"
         "$O(n \\log(\\min(a,b)))$\n\n"
         "**Kompleksitas Ruang:**\n"
@@ -219,18 +213,20 @@ with tab1:
     col_inp, col_btn = st.columns([3, 1], vertical_alignment="bottom")
     with col_inp:
         n_input = st.number_input(
-            "Masukkan banyak data stasiun cuaca yang akan diuji (n):",
-            min_value=2,
+            f"Masukkan banyak data stasiun cuaca (Min: {MIN_STASIUN:,} | Maks: {MAX_STASIUN:,} data):",
+            min_value=MIN_STASIUN,
             max_value=MAX_STASIUN,
             value=5000,
             step=500,
-            help="Aplikasi akan mengukur pertumbuhan kecepatan algoritma dari data ke-1 hingga data ke-n.",
+            help=f"Data tersimpan maksimal {MAX_STASIUN:,} stasiun. Aplikasi mengukur pertumbuhan kecepatan dari data ke-1 sampai ke-n.",
         )
     with col_btn:
         jalankan = st.button("🚀 Run & Plot Grafik", type="primary", use_container_width=True)
 
-    if n_input > 30000 and ulang > 10:
-        st.warning("Untuk n > 30.000, disarankan menurunkan `ulang` di sidebar ke 1–5 agar proses tidak terlalu lama.")
+    st.caption(
+        f"ℹ️ Rentang input yang diizinkan: **{MIN_STASIUN:,} hingga {MAX_STASIUN:,} stasiun**. "
+        f"Setiap titik diukur otomatis dengan {DEFAULT_ULANG}x pengulangan (diambil median dari {DEFAULT_RUNS}x percobaan)."
+    )
 
     if jalankan:
         titik_uji = buat_titik_uji(int(n_input), resolusi_grafik)
@@ -243,8 +239,8 @@ with tab1:
                 text=f"Mengukur data ke-1 s/d ke-{k:,} (target n = {n_input:,})...",
             )
             subset = data_tersimpan[:k]
-            fpb_i, t_i = ukur_waktu(fpb_banyak_iteratif, subset, ulang, jumlah_run)
-            fpb_r, t_r = ukur_waktu(fpb_banyak_rekursif, subset, ulang, jumlah_run)
+            fpb_i, t_i = ukur_waktu(fpb_banyak_iteratif, subset)
+            fpb_r, t_r = ukur_waktu(fpb_banyak_rekursif, subset)
 
             assert fpb_i == fpb_r, f"Hasil FPB tidak cocok pada k={k}"
 
@@ -270,8 +266,6 @@ with tab1:
         st.session_state["hasil_df"] = pd.DataFrame(baris)
         st.session_state["meta"] = {
             "n": int(n_input),
-            "ulang": ulang,
-            "runs": jumlah_run,
             "mode": mode_data,
             "fpb_akhir": baris[-1]["FPB (detik)"],
         }
@@ -314,7 +308,7 @@ with tab1:
         )
 
         ax_main.set_title(
-            f"Pertumbuhan Waktu Eksekusi FPB Euclidean (Data 1 s/d {meta['n']:,} | {meta['ulang']}x ulang)"
+            f"Pertumbuhan Waktu Eksekusi FPB Euclidean (Data 1 s/d {meta['n']:,} | {DEFAULT_ULANG}x ulang, median {DEFAULT_RUNS} run)"
         )
         ax_main.set_xlabel("Jumlah Data Stasiun (k dari 1 sampai n)")
         ax_main.set_ylabel("Waktu Eksekusi (ms)")
@@ -399,7 +393,7 @@ with tab2:
         })
     st.dataframe(pd.DataFrame(contoh), use_container_width=True, hide_index=True)
 
-    st.subheader("Cuplikan Pool Data Tersimpan di Memori")
+    st.subheader(f"Cuplikan Pool Data Tersimpan di Memori (Total {MAX_STASIUN:,} Stasiun)")
     jml_preview = st.slider("Tampilkan berapa data pertama?", 10, 500, 50, step=10)
     df_preview = pd.DataFrame({
         "Data ke-": range(1, jml_preview + 1),
