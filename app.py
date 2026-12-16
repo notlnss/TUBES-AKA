@@ -19,16 +19,11 @@ st.set_page_config(
 # ==========================================
 MIN_STASIUN = 2
 MAX_STASIUN = 100_000
-DEFAULT_ULANG = 5   # Pengulangan dalam 1 timer agar waktu terbaca akurat (ms)
-DEFAULT_RUNS = 3    # Percobaan ulang untuk diambil nilai mediannya (stabilitas CPU)
+DEFAULT_TITIK_GRAFIK = 15  # Jumlah titik sampel pada rentang 1 s/d n
+DEFAULT_ULANG = 5          # Pengulangan dalam 1 timer agar waktu terbaca akurat (ms)
+DEFAULT_RUNS = 3           # Percobaan ulang untuk diambil nilai mediannya (stabilitas CPU)
 
 LANGKAH_STASIUN = {"A": 2, "B": 3, "C": 4, "D": 6, "E": 9, "F": 12, "G": 24}
-
-# Variasi interval sensor cuaca (detik) agar kedalaman rekursi Euclidean lebih panjang
-POOL_VARIATIF = [
-    420, 660, 780, 1020, 1140, 1380, 1620, 1860,
-    2220, 2580, 3180, 4140, 5340, 6780, 10980, 17760,
-]
 
 
 # ==========================================
@@ -67,7 +62,7 @@ def fpb_banyak_rekursif(arr: list[int]) -> int:
 # ==========================================
 @st.cache_data(show_spinner="Memuat dataset cuaca dari repository...")
 def load_stasiun_dari_csv() -> tuple[pd.DataFrame, str]:
-    """Membaca weather_timestamps.csv atau weatherHistory.csv yang disimpan di repo GitHub."""
+    """Membaca weather_timestamps.csv atau weatherHistory.csv dari repo GitHub."""
     kandidat_file = ["weather_timestamps.csv", "weatherHistory.csv"]
     file_ditemukan = next((f for f in kandidat_file if os.path.exists(f)), None)
 
@@ -97,25 +92,21 @@ def load_stasiun_dari_csv() -> tuple[pd.DataFrame, str]:
         }
         for nama, jam in LANGKAH_STASIUN.items()
     ])
-    status = (
-        "File CSV belum ditemukan di repository — menggunakan tabel interval default "
-        "hasil ekstraksi Kaggle Weather Dataset."
-    )
+    status = "Menggunakan tabel interval default hasil ekstraksi Kaggle Weather Dataset."
     return fallback, status
 
 
 @st.cache_data
-def generate_pool_stasiun(mode: str, interval_kaggle: list[int]) -> list[int]:
+def generate_pool_stasiun(interval_kaggle: list[int]) -> list[int]:
     """Membuat 100.000 data interval stasiun secara deterministik (seed=42) di memori web."""
     rng = random.Random(42)
-    pool = interval_kaggle if mode == "Kaggle Weather Dataset (Kelipatan Jam)" else POOL_VARIATIF
-    return [rng.choice(pool) for _ in range(MAX_STASIUN)]
+    return [rng.choice(interval_kaggle) for _ in range(MAX_STASIUN)]
 
 
 # ==========================================
 # 3. FUNGSI BENCHMARK & SAMPLING DATA 1..N
 # ==========================================
-def buat_titik_uji(n: int, jumlah_titik: int) -> list[int]:
+def buat_titik_uji(n: int, jumlah_titik: int = DEFAULT_TITIK_GRAFIK) -> list[int]:
     """Menentukan titik pengukuran berurutan dari data ke-1 hingga data ke-n."""
     if n <= jumlah_titik:
         return list(range(1, n + 1))
@@ -154,50 +145,28 @@ st.markdown(
 )
 
 STASIUN_DASAR, status_csv = load_stasiun_dari_csv()
+data_tersimpan = generate_pool_stasiun(STASIUN_DASAR["Interval (detik)"].tolist())
 st.caption(f"📁 Sumber data: {status_csv}")
 
-# Sidebar Pengaturan
+# Sidebar Informasi (Ringkas, tanpa pengaturan rumit)
 with st.sidebar:
-    st.header("⚙️ Pengaturan Pengujian")
-    mode_data = st.radio(
-        "Mode Dataset Tersimpan:",
-        [
-            "Kaggle Weather Dataset (Kelipatan Jam)",
-            "Sensor Cuaca Variatif (Rekursi Lebih Dalam)",
-        ],
-        help=(
-            "Mode Kaggle memakai interval stasiun A-G (kelipatan 3600 detik). "
-            "Mode Variatif memakai interval sensor campuran agar kedalaman rekursi lebih panjang."
-        ),
-    )
-
-    resolusi_grafik = st.slider(
-        "Jumlah titik grafik (rentang 1 s/d n)",
-        min_value=5,
-        max_value=40,
-        value=15,
-        help=(
-            "Jumlah titik sampel yang diplot dari data ke-1 sampai ke-n. "
-            "Jika n lebih kecil dari nilai ini, semua data 1..n diukur satu per satu."
-        ),
-    )
-
-    st.divider()
+    st.header("ℹ️ Informasi Pengujian")
     st.info(
         f"**Batas Input Data:**\n"
         f"- Minimal: **{MIN_STASIUN:,}** stasiun\n"
         f"- Maksimal: **{MAX_STASIUN:,}** stasiun\n\n"
-        f"**Parameter Pengukuran (Default):**\n"
+        f"**Parameter Pengukuran (Otomatis):**\n"
+        f"- Titik grafik (1 s/d n): **{DEFAULT_TITIK_GRAFIK} titik**\n"
         f"- Pengulangan per timer: **{DEFAULT_ULANG}x**\n"
-        f"- Stabilisasi median: **{DEFAULT_RUNS}x percobaan**\n\n"
-        "**Kompleksitas Waktu:**\n"
-        "$O(n \\log(\\min(a,b)))$\n\n"
-        "**Kompleksitas Ruang:**\n"
-        "- Iteratif: $O(1)$\n"
-        "- Rekursif: $O(\\log(\\min(a,b)))$"
+        f"- Stabilisasi median: **{DEFAULT_RUNS}x percobaan**"
     )
-
-data_tersimpan = generate_pool_stasiun(mode_data, STASIUN_DASAR["Interval (detik)"].tolist())
+    st.markdown(
+        "**Analisis Kompleksitas:**\n"
+        "- Waktu (2 bilangan): $O(\\log(\\min(a,b)))$\n"
+        "- Waktu ($n$ stasiun): $O(n \\log(\\min(a,b)))$\n"
+        "- Ruang Iteratif: $O(1)$\n"
+        "- Ruang Rekursif: $O(\\log(\\min(a,b)))$"
+    )
 
 tab1, tab2 = st.tabs([
     "📈 Uji Kecepatan & Grafik (Data ke-1 s/d n)",
@@ -224,12 +193,11 @@ with tab1:
         jalankan = st.button("🚀 Run & Plot Grafik", type="primary", use_container_width=True)
 
     st.caption(
-        f"ℹ️ Rentang input yang diizinkan: **{MIN_STASIUN:,} hingga {MAX_STASIUN:,} stasiun**. "
-        f"Setiap titik diukur otomatis dengan {DEFAULT_ULANG}x pengulangan (diambil median dari {DEFAULT_RUNS}x percobaan)."
+        f"Rentang input yang diizinkan: **{MIN_STASIUN:,} hingga {MAX_STASIUN:,} stasiun**."
     )
 
     if jalankan:
-        titik_uji = buat_titik_uji(int(n_input), resolusi_grafik)
+        titik_uji = buat_titik_uji(int(n_input))
         baris = []
         progress = st.progress(0, text="Memulai pengujian dari data ke-1...")
 
@@ -266,7 +234,6 @@ with tab1:
         st.session_state["hasil_df"] = pd.DataFrame(baris)
         st.session_state["meta"] = {
             "n": int(n_input),
-            "mode": mode_data,
             "fpb_akhir": baris[-1]["FPB (detik)"],
         }
 
@@ -277,7 +244,7 @@ with tab1:
         akhir = df_hasil.iloc[-1]
 
         st.success(
-            f"**Hasil Pengujian (n = {meta['n']:,} stasiun | {meta['mode']}):** "
+            f"**Hasil Pengujian (n = {meta['n']:,} stasiun):** "
             f"Interval pengamatan bersama (FPB) = **{format_durasi(int(meta['fpb_akhir']))}**"
         )
 
@@ -366,7 +333,7 @@ with tab1:
 # TAB 2: REFERENSI DATA STASIUN TERSIMPAN
 # ------------------------------------------
 with tab2:
-    st.subheader("Interval Stasiun Dasar (Hasil Ekstraksi Dataset Cuaca)")
+    st.subheader("Interval Stasiun Dasar (Hasil Ekstraksi Kaggle Weather Dataset)")
     st.dataframe(
         STASIUN_DASAR[["Stasiun", "Frekuensi (jam)", "Interval (detik)"]],
         use_container_width=True,
